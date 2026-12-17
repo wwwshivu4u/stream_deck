@@ -102,6 +102,17 @@ class TestSpotifyVolumeCurve(unittest.TestCase):
         # rawVolume should be around 0.512 (80% slider -> 0.8^3 = 0.512)
         self.assertAlmostEqual(spotify_session2["rawVolume"], 0.512, places=3)
 
+        # Update app volume for a non-Spotify app (chrome) - should also use cubic curve by default
+        res3 = client.post("/api/app", json={"pid": 88888, "volume": 50})
+        self.assertEqual(res3.status_code, 200)
+        data3 = res3.json()
+        chrome_session = next((s for s in data3["sessions"] if s["pid"] == 88888), None)
+        self.assertIsNotNone(chrome_session)
+        self.assertEqual(chrome_session["volume"], 50)
+        self.assertEqual(chrome_session.get("curve"), "cubic")
+        # 50% perceptual slider -> 0.125 raw linear amplitude
+        self.assertAlmostEqual(chrome_session["rawVolume"], 0.125, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

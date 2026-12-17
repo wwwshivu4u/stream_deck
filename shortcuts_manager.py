@@ -210,6 +210,10 @@ def get_shortcut_by_id(shortcut_id: str) -> Optional[Dict[str, Any]]:
     for s in shortcuts:
         if s.get("id") == shortcut_id:
             return s
+    # Fallback to built-in suggested shortcuts so Home Screen widgets work even if unpinned from Deck
+    for s in SUGGESTED_SHORTCUTS:
+        if s.get("id") == shortcut_id:
+            return s
     return None
 
 

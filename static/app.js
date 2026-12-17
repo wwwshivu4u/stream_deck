@@ -7,6 +7,8 @@
     const SHORTCUTS_KEY = 'volume_mixer_shortcuts';
     const VIEW_KEY = 'volume_mixer_view';
     const RECENCY_KEY = 'volume_mixer_recency';
+    const HOME_PANELS_KEY = 'volume_mixer_home_panels';
+    const ACTIVE_PAGE_KEY = 'volume_mixer_active_page';
 
     // Global Inactivity & Sleep State
     let isSleeping = false;
@@ -151,8 +153,9 @@
     let currentShortcuts = [];
     let isEditingDeck = false;
     let isDraggingGesture = false;
+    let currentAppStepMode = 'off';
 
-    // Gesture Controller for Volume Sliders
+    // Gesture Controller for Touch Volume Sliders
     let activePointerId = null;
     let activeTarget = null;
     let activeTileElement = null;
@@ -161,13 +164,14 @@
     let pointerStartTime = 0;
     let holdTimer = null;
     let hasMovedNoticeably = false;
-    const HOLD_THRESHOLD_MS = 160;
+    let startedOnSliderBar = false;
+    const HOLD_THRESHOLD_MS = 115;
 
     const sliderHud = document.getElementById('slider-hud');
     const hudName = document.getElementById('hud-name');
     const hudVol = document.getElementById('hud-vol');
 
-    function startGesture(targetInfo, clientX, clientY, pointerId, element) {
+    function startGesture(targetInfo, clientX, clientY, pointerId, element, onSliderBar = false) {
       activePointerId = pointerId;
       activeTarget = targetInfo;
       activeTileElement = element;
@@ -176,17 +180,23 @@
       pointerStartTime = Date.now();
       hasMovedNoticeably = false;
       isDraggingGesture = false;
+      startedOnSliderBar = Boolean(onSliderBar);
+
+      if (activeTileElement) {
+        activeTileElement.classList.add('is-pressing');
+      }
 
       clearTimeout(holdTimer);
       holdTimer = setTimeout(() => {
         activateSlider();
-      }, HOLD_THRESHOLD_MS);
+      }, startedOnSliderBar ? 60 : HOLD_THRESHOLD_MS);
     }
 
     function activateSlider() {
       if (!activeTarget || !activeTileElement) return;
       isDraggingGesture = true;
-      haptic(35);
+      haptic(30);
+      activeTileElement.classList.remove('is-pressing');
       activeTileElement.classList.add('is-sliding');
       if (sliderHud) {
         sliderHud.classList.add('active');
@@ -199,10 +209,11 @@
       const deltaX = clientX - pointerStartX;
       const deltaY = clientY - pointerStartY;
 
-      if (Math.abs(deltaX) > 6 || Math.abs(deltaY) > 6) {
+      if (Math.abs(deltaX) > 5 || Math.abs(deltaY) > 5) {
         hasMovedNoticeably = true;
       }
-      if (Math.abs(deltaX) > 8 && !isDraggingGesture) {
+      const dragActivateThreshold = startedOnSliderBar ? 4 : 6;
+      if (Math.abs(deltaX) > dragActivateThreshold && !isDraggingGesture) {
         clearTimeout(holdTimer);
         activateSlider();
       }
@@ -212,7 +223,22 @@
         const volChange = Math.round((deltaX / 180) * 100);
         let newVol = Math.max(0, Math.min(100, activeTarget.startVol + volChange));
 
+        if (currentAppStepMode !== 'off' && (!activeTarget || activeTarget.type !== 'master')) {
+          const stepRate = Number(currentAppStepMode);
+          if (stepRate > 0) {
+            if (stepRate === 40 && newVol >= 90) {
+              newVol = 100;
+            } else {
+              newVol = Math.round(newVol / stepRate) * stepRate;
+            }
+            newVol = Math.max(0, Math.min(100, newVol));
+          }
+        }
+
         if (newVol !== activeTarget.currentVol) {
+          if (currentAppStepMode !== 'off' && (!activeTarget || activeTarget.type !== 'master')) {
+            haptic(15);
+          }
           activeTarget.currentVol = newVol;
           if (newVol > 0 && activeTarget.muted) activeTarget.muted = false;
 
@@ -234,7 +260,7 @@
       if (!activeTarget) return;
 
       const duration = Date.now() - pointerStartTime;
-      if (!isDraggingGesture && !hasMovedNoticeably && duration < HOLD_THRESHOLD_MS + 120) {
+      if (!isDraggingGesture && !hasMovedNoticeably && duration < HOLD_THRESHOLD_MS + 180) {
         haptic(30);
         if (activeTarget.type === 'app-group') {
           executeGroupMuteToggle(activeTarget.groupKey);
@@ -250,7 +276,10 @@
         }
       }
 
-      if (activeTileElement) activeTileElement.classList.remove('is-sliding');
+      if (activeTileElement) {
+        activeTileElement.classList.remove('is-sliding');
+        activeTileElement.classList.remove('is-pressing');
+      }
       if (sliderHud) sliderHud.classList.remove('active');
 
       activeTarget = null;
@@ -258,12 +287,20 @@
       activePointerId = null;
       isDraggingGesture = false;
       hasMovedNoticeably = false;
+      startedOnSliderBar = false;
     }
 
     function updateHudUI(vol, name, muted, isSpotify = false) {
       if (!sliderHud) return;
       if (hudName) {
-        hudName.textContent = isSpotify ? `${name || 'Spotify'} • Spotify Curve` : (name || 'Volume');
+        let suffix = '';
+        if (activeTarget && activeTarget.type !== 'master') {
+          suffix += isSpotify ? ' • Spotify Curve' : ' • Cubic Curve';
+        }
+        if (currentAppStepMode !== 'off' && (!activeTarget || activeTarget.type !== 'master')) {
+          suffix += ` • ${currentAppStepMode}% Step`;
+        }
+        hudName.textContent = (name || 'Volume') + suffix;
       }
       if (hudVol) hudVol.textContent = muted ? 'MUTED' : `${vol}%`;
     }
@@ -307,10 +344,14 @@
       if (typeof updateStandbyVolumeUI === 'function') {
         updateStandbyVolumeUI(vol, muted);
       }
+      if (typeof updateWidgetPresetsLive === 'function') {
+        updateWidgetPresetsLive(vol, muted);
+      }
     }
 
     masterTile.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.stopPropagation();
       startGesture({
         type: 'master',
         pid: 0,
@@ -318,7 +359,7 @@
         startVol: currentMasterVolume,
         currentVol: currentMasterVolume,
         muted: currentMasterMuted
-      }, e.clientX, e.clientY, e.pointerId, masterTile);
+      }, e.clientX, e.clientY, e.pointerId, masterTile, Boolean(e.target.closest('.tile-slider-bar')));
     });
 
     // API Live Volume Senders
@@ -450,6 +491,58 @@
       });
     }
 
+    // Applications Stepped Volume Manager (Off, 5%, 20%, 40%)
+    const APPS_STEP_KEY = 'volume_mixer_step_mode';
+    try {
+      const savedStep = localStorage.getItem(APPS_STEP_KEY);
+      if (savedStep && ['off', '5', '20', '40'].includes(savedStep)) {
+        currentAppStepMode = savedStep;
+      }
+    } catch (e) {}
+
+    const stepModesConfig = {
+      off: { value: 'off', icon: '〰️', label: 'Off', toast: 'Stepped Volume: Off (Linear)' },
+      '5': { value: '5', icon: '🪜', label: '5%', toast: 'Stepped Volume: 5% Steps' },
+      '20': { value: '20', icon: '🪜', label: '20%', toast: 'Stepped Volume: 20% Steps' },
+      '40': { value: '40', icon: '🪜', label: '40%', toast: 'Stepped Volume: 40% Steps' }
+    };
+
+    function updateStepButtonUI() {
+      const iconEl = document.getElementById('app-step-icon');
+      const labelEl = document.getElementById('app-step-label');
+      const btn = document.getElementById('app-step-btn');
+      const cfg = stepModesConfig[currentAppStepMode] || stepModesConfig.off;
+      if (iconEl) iconEl.textContent = cfg.icon;
+      if (labelEl) labelEl.textContent = cfg.label;
+      if (btn) {
+        btn.classList.toggle('is-active', currentAppStepMode !== 'off');
+        btn.title = `Current volume step: ${cfg.label}. Click to cycle (Off ➔ 5% ➔ 20% ➔ 40%)`;
+      }
+    }
+
+    function cycleAppStepMode() {
+      const order = ['off', '5', '20', '40'];
+      const nextIndex = (order.indexOf(currentAppStepMode) + 1) % order.length;
+      currentAppStepMode = order[nextIndex];
+      try {
+        localStorage.setItem(APPS_STEP_KEY, currentAppStepMode);
+      } catch (e) {}
+      updateStepButtonUI();
+      const cfg = stepModesConfig[currentAppStepMode];
+      showToast(cfg.toast, cfg.icon);
+    }
+
+    const appStepBtn = document.getElementById('app-step-btn');
+    if (appStepBtn) {
+      updateStepButtonUI();
+      appStepBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        haptic(35);
+        cycleAppStepMode();
+      });
+    }
+
     function sortSessionsList(sessions) {
       const list = [...sessions];
       if (currentAppSortMode === 'name') {
@@ -513,6 +606,10 @@
         session.muted = muted;
         const groupKey = getAppGroupKey(session);
         updateFolderTileLive(groupKey);
+      }
+
+      if (typeof updateWidgetAppVolumeLive === 'function') {
+        updateWidgetAppVolumeLive(pid, vol, muted);
       }
     }
 
@@ -663,6 +760,7 @@
       tile.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (e.target.closest('.app-mute-toggle-btn') || e.target.closest('.app-avatar-wrap')) return;
+        e.stopPropagation();
         touchRecency(app.name);
         startGesture({
           type: 'app',
@@ -672,7 +770,7 @@
           startVol: app.volume,
           currentVol: app.volume,
           muted: app.muted
-        }, e.clientX, e.clientY, e.pointerId, tile);
+        }, e.clientX, e.clientY, e.pointerId, tile, Boolean(e.target.closest('.tile-slider-bar')));
       });
 
       return tile;
@@ -741,6 +839,7 @@
       tile.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (e.target.closest('.app-mute-toggle-btn')) return;
+        e.stopPropagation();
         touchRecency(group.displayName);
         startGesture({
           type: 'app-group',
@@ -750,7 +849,7 @@
           startVol: avgVol,
           currentVol: avgVol,
           muted: isAllMuted
-        }, e.clientX, e.clientY, e.pointerId, tile);
+        }, e.clientX, e.clientY, e.pointerId, tile, Boolean(e.target.closest('.tile-slider-bar')));
       });
 
       return tile;
@@ -955,6 +1054,7 @@
         tile.addEventListener('pointerdown', (e) => {
           if (e.button !== 0 && e.pointerType === 'mouse') return;
           if (e.target.closest('#submenu-group-mute-btn')) return;
+          e.stopPropagation();
           startGesture({
             type: 'app-group',
             groupKey: groupKey,
@@ -963,7 +1063,7 @@
             startVol: avgVol,
             currentVol: avgVol,
             muted: isAllMuted
-          }, e.clientX, e.clientY, e.pointerId, tile);
+          }, e.clientX, e.clientY, e.pointerId, tile, Boolean(e.target.closest('.tile-slider-bar')));
         });
       }
     }
@@ -1107,6 +1207,9 @@
       }
       if (state.sessions && !isDraggingGesture) {
         renderAppsGrid(state.sessions);
+        if (typeof refreshCustomWidgetsSessionState === 'function') {
+          refreshCustomWidgetsSessionState();
+        }
       }
       if (state.mic && typeof updateMicUI === 'function') {
         updateMicUI(state.mic.muted, state.mic.available);
@@ -1301,6 +1404,10 @@
             deleteShortcutItem(sid);
           });
         });
+      }
+
+      if (typeof renderCustomHomePanels === 'function' && customHomePanels.length > 0) {
+        renderCustomHomePanels();
       }
     }
 
@@ -1564,28 +1671,45 @@
     }
 
     // -----------------------------------------------------------
-    // Mobile View Switcher (Apps / Shortcuts / Split)
+    // Touch Layout Switcher (Pages / Apps / Deck / Split)
     // -----------------------------------------------------------
     const dashboardViewport = document.getElementById('dashboard-viewport');
+    const viewPagerBtn = document.getElementById('view-pager-btn');
     const viewAppsBtn = document.getElementById('view-apps-btn');
     const viewShortcutsBtn = document.getElementById('view-shortcuts-btn');
     const viewSplitBtn = document.getElementById('view-split-btn');
+    const pagerDockBar = document.getElementById('pager-dock-bar');
 
     function setMobileView(view) {
       if (!dashboardViewport) return;
-      dashboardViewport.setAttribute('data-active-view', view);
+      const validViews = ['pager', 'apps', 'shortcuts', 'split'];
+      const targetView = validViews.includes(view) ? view : 'pager';
+      dashboardViewport.setAttribute('data-active-view', targetView);
       try {
-        localStorage.setItem(VIEW_KEY, view);
+        localStorage.setItem(VIEW_KEY, targetView);
       } catch (e) {}
 
-      viewAppsBtn?.classList.toggle('active', view === 'apps');
-      viewShortcutsBtn?.classList.toggle('active', view === 'shortcuts');
-      viewSplitBtn?.classList.toggle('active', view === 'split');
+      viewPagerBtn?.classList.toggle('active', targetView === 'pager');
+      viewAppsBtn?.classList.toggle('active', targetView === 'apps');
+      viewShortcutsBtn?.classList.toggle('active', targetView === 'shortcuts');
+      viewSplitBtn?.classList.toggle('active', targetView === 'split');
+
+      if (pagerDockBar) {
+        pagerDockBar.style.display = targetView === 'pager' ? 'flex' : 'none';
+      }
+
+      if (targetView === 'pager' && typeof onPagerModeActivated === 'function') {
+        onPagerModeActivated();
+      }
+      setTimeout(() => {
+        if (typeof refreshActiveAppsLayout === 'function') refreshActiveAppsLayout();
+      }, 60);
     }
 
-    if (viewAppsBtn) viewAppsBtn.addEventListener('click', () => setMobileView('apps'));
-    if (viewShortcutsBtn) viewShortcutsBtn.addEventListener('click', () => setMobileView('shortcuts'));
-    if (viewSplitBtn) viewSplitBtn.addEventListener('click', () => setMobileView('split'));
+    if (viewPagerBtn) viewPagerBtn.addEventListener('click', () => { haptic(25); setMobileView('pager'); });
+    if (viewAppsBtn) viewAppsBtn.addEventListener('click', () => { haptic(25); setMobileView('apps'); });
+    if (viewShortcutsBtn) viewShortcutsBtn.addEventListener('click', () => { haptic(25); setMobileView('shortcuts'); });
+    if (viewSplitBtn) viewSplitBtn.addEventListener('click', () => { haptic(25); setMobileView('split'); });
 
     // -----------------------------------------------------------
     // Discord Deafen Control (Ctrl+F1)
@@ -2064,6 +2188,11 @@
     // -----------------------------------------------------------
     function restoreCachedState() {
       try {
+        const cachedPanels = JSON.parse(localStorage.getItem(HOME_PANELS_KEY));
+        if (Array.isArray(cachedPanels) && typeof setCustomHomePanels === 'function') {
+          setCustomHomePanels(cachedPanels, false);
+        }
+
         const cachedShortcuts = JSON.parse(localStorage.getItem(SHORTCUTS_KEY));
         if (Array.isArray(cachedShortcuts) && cachedShortcuts.length > 0) {
           currentShortcuts = cachedShortcuts;
@@ -2075,7 +2204,7 @@
           renderFullState(cachedState);
         }
 
-        const cachedView = localStorage.getItem(VIEW_KEY) || 'apps';
+        const cachedView = localStorage.getItem(VIEW_KEY) || (window.innerWidth >= 768 ? 'split' : 'pager');
         setMobileView(cachedView);
       } catch (e) {}
     }
@@ -2213,6 +2342,7 @@
         const pct = Math.min(100, Math.max(5, (petData.xp / petData.maxXp) * 100));
         petXpFill.style.width = `${pct}%`;
       }
+      if (typeof updateWidgetFocusLive === 'function') updateWidgetFocusLive();
     }
 
     function addPetXp(amount) {
@@ -2531,6 +2661,7 @@
         const offset = FULL_DASH_ARRAY * (1 - (pomoRemaining / pomoDuration));
         pomoProgressRing.style.strokeDashoffset = offset;
       }
+      if (typeof updateWidgetFocusLive === 'function') updateWidgetFocusLive();
     }
 
     function startPomodoroTimer() {
@@ -2716,6 +2847,9 @@
 
           if (isStandbyOpen) {
             updateStandbyHUDUI(data);
+          }
+          if (typeof updateWidgetVitalsLive === 'function') {
+            updateWidgetVitalsLive(data);
           }
         }
       } catch (e) {}
@@ -3146,6 +3280,9 @@
           availableApps = await res.json();
           if (launcherCountAll) launcherCountAll.textContent = availableApps.length;
           renderAppLauncherList();
+          if (typeof renderCustomHomePanels === 'function' && customHomePanels.length > 0) {
+            renderCustomHomePanels();
+          }
         }
       } catch (e) {}
     }
@@ -3756,11 +3893,1082 @@
         pomodoroModal?.classList.remove('open');
         appLauncherModal?.classList.remove('open');
         portsModal?.classList.remove('open');
+        document.getElementById('add-panel-modal')?.classList.remove('open');
+        document.getElementById('widget-picker-modal')?.classList.remove('open');
       }
     });
 
+    // ===========================================================
+    // 6. Android Home Screen Slidable Panels & Custom Widgets
+    // ===========================================================
+    const POPULAR_APPS_CATALOG = [
+      { id: 'spotify', name: 'Spotify', target: 'spotify:', match: ['spotify'], emoji: '🎵' },
+      { id: 'discord', name: 'Discord', target: 'discord:', match: ['discord'], emoji: '💬' },
+      { id: 'chrome', name: 'Chrome', target: 'chrome', match: ['chrome'], emoji: '🌐' },
+      { id: 'steam', name: 'Steam', target: 'steam:', match: ['steam'], emoji: '🎮' },
+      { id: 'vscode', name: 'VS Code', target: 'code', match: ['code'], emoji: '👨‍💻' },
+      { id: 'obs', name: 'OBS Studio', target: 'obs64.exe', match: ['obs64', 'obs'], emoji: '🎥' },
+      { id: 'terminal', name: 'Terminal', target: 'wt.exe', match: ['windowsterminal', 'wt', 'cmd', 'powershell'], emoji: '🖥️' },
+      { id: 'explorer', name: 'Files', target: 'explorer.exe', match: ['explorer'], emoji: '📁' },
+      { id: 'msedge', name: 'Edge', target: 'msedge', match: ['msedge'], emoji: '🌐' },
+      { id: 'calc', name: 'Calculator', target: 'calc:', match: ['calc', 'calculatorapp'], emoji: '🧮' }
+    ];
+
+    const DEFAULT_WIDGET_TITLES = {
+      popular_apps: 'Popular Apps',
+      quick_shortcuts: 'Quick Shortcuts',
+      media_controls: 'Media & Spotify',
+      volume_presets: 'Volume Presets',
+      system_vitals: 'System Vitals',
+      focus_pet: 'Focus & Byte'
+    };
+
+    let customHomePanels = [];
+    let editingHomePanelId = null;
+    let activePagerIndex = 0;
+    try {
+      const savedIdx = parseInt(localStorage.getItem(ACTIVE_PAGE_KEY) || '0', 10);
+      if (!isNaN(savedIdx) && savedIdx >= 0) activePagerIndex = savedIdx;
+    } catch (e) {}
+
+    function setCustomHomePanels(panels, shouldPersist = true) {
+      customHomePanels = Array.isArray(panels) ? panels : [];
+      try {
+        localStorage.setItem(HOME_PANELS_KEY, JSON.stringify(customHomePanels));
+      } catch (e) {}
+      renderCustomHomePanels();
+      if (shouldPersist) {
+        persistCustomHomePanels();
+      }
+    }
+
+    async function persistCustomHomePanels() {
+      try {
+        await fetch('/api/panels', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ panels: customHomePanels })
+        });
+      } catch (e) {}
+    }
+
+    async function loadCustomPanels() {
+      try {
+        const res = await fetch('/api/panels');
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setCustomHomePanels(data, false);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function findCatalogAppInfo(appId) {
+      const builtin = POPULAR_APPS_CATALOG.find(a => a.id === appId);
+      if (builtin) return builtin;
+      const detected = (availableApps || []).find(a => a.id === appId || a.name.toLowerCase() === String(appId).toLowerCase());
+      if (detected) {
+        const base = detected.name.toLowerCase().replace(/\.exe$/i, '');
+        return {
+          id: detected.id,
+          name: detected.name,
+          target: detected.target,
+          match: [base],
+          emoji: detected.icon || '🪟'
+        };
+      }
+      return {
+        id: appId,
+        name: String(appId).charAt(0).toUpperCase() + String(appId).slice(1),
+        target: appId,
+        match: [String(appId).toLowerCase()],
+        emoji: '🪟'
+      };
+    }
+
+    function findSessionsForCatalogApp(appInfo) {
+      if (!localSessions || localSessions.length === 0) return [];
+      const terms = appInfo.match || [appInfo.id.toLowerCase()];
+      return localSessions.filter(s => {
+        const n = (s.name || '').toLowerCase().replace(/\.exe$/i, '');
+        const d = (s.displayName || '').toLowerCase();
+        return terms.some(t => n === t || n.includes(t) || d.includes(t));
+      });
+    }
+
+    function resolveWidgetShortcut(shortcutId) {
+      const inDeck = (currentShortcuts || []).find(s => s.id === shortcutId);
+      if (inDeck) return inDeck;
+      const inSuggested = (allSuggestions || []).find(s => s.id === shortcutId);
+      if (inSuggested) return inSuggested;
+      const fallbackMap = {
+        media_play_pause: { id: 'media_play_pause', name: 'Play / Pause', icon: 'play_pause', color: '#10b981' },
+        media_next: { id: 'media_next', name: 'Next Track', icon: 'next', color: '#06b6d4' },
+        media_prev: { id: 'media_prev', name: 'Previous Track', icon: 'prev', color: '#0ea5e9' },
+        discord_deafen: { id: 'discord_deafen', name: 'Discord Deafen', icon: 'headphones', color: '#5865f2' },
+        take_screenshot: { id: 'take_screenshot', name: 'Snipping Tool', icon: 'camera', color: '#a855f7' },
+        show_desktop: { id: 'show_desktop', name: 'Show Desktop', icon: 'desktop', color: '#f59e0b' },
+        global_mic_mute: { id: 'global_mic_mute', name: 'Mic Mute', icon: 'mic_off', color: '#f43f5e' },
+        obs_record: { id: 'obs_record', name: 'OBS Record', icon: 'record', color: '#ef4444' },
+        lock_pc: { id: 'lock_pc', name: 'Lock PC', icon: 'lock', color: '#f43f5e' },
+        mute_all: { id: 'mute_all', name: 'Panic Mute', icon: 'volume_off', color: '#dc2626' }
+      };
+      return fallbackMap[shortcutId] || null;
+    }
+
+    async function runWidgetShortcutById(shortcutId, labelName) {
+      haptic(30);
+      try {
+        const res = await fetch(`/api/shortcuts/run/${encodeURIComponent(shortcutId)}`, { method: 'POST' });
+        const result = await res.json();
+        showToast(result.message || `Ran ${labelName || shortcutId}`, '⚡');
+        syncState();
+      } catch (e) {
+        showToast(`Failed to run ${labelName || shortcutId}`, '✕', true);
+      }
+    }
+
+    async function launchWidgetApp(appInfo) {
+      haptic(35);
+      try {
+        const res = await fetch('/api/apps/launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target: appInfo.target })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Opened ${appInfo.name}!`, '🚀');
+          addPetXp(4);
+        } else {
+          showToast(data.error || `Could not open ${appInfo.name}`, '⚠️', true);
+        }
+      } catch (e) {
+        showToast(`Failed to open ${appInfo.name}`, '✕', true);
+      }
+    }
+
+    function createPopularAppsWidgetBody(widget) {
+      const wrap = document.createElement('div');
+      wrap.className = 'widget-popular-apps-grid';
+      const appIds = (Array.isArray(widget.apps) && widget.apps.length > 0)
+        ? widget.apps
+        : ['spotify', 'discord', 'chrome', 'steam', 'vscode', 'obs', 'terminal', 'explorer'];
+
+      appIds.forEach(appId => {
+        const info = findCatalogAppInfo(appId);
+        const sessions = findSessionsForCatalogApp(info);
+        const isRunning = sessions.length > 0;
+        const primarySession = isRunning ? sessions[0] : null;
+        const allMuted = isRunning && sessions.every(s => s.muted);
+        const avgVol = isRunning
+          ? Math.round(sessions.reduce((acc, s) => acc + (s.muted ? 0 : s.volume), 0) / sessions.length)
+          : 0;
+        const isSpotify = info.id.includes('spotify');
+
+        const card = document.createElement('div');
+        card.className = `widget-app-card ${isRunning ? 'is-running' : ''} ${allMuted ? 'is-muted' : ''}`;
+        if (isRunning && primarySession) {
+          card.setAttribute('data-pid', String(primarySession.pid));
+          card.setAttribute('data-group-key', getAppGroupKey(primarySession));
+        }
+
+        const svgOrEmoji = ['spotify', 'discord', 'chrome', 'steam', 'msedge', 'vlc'].includes(info.id)
+          ? getAppSvg(info.id, info.name)
+          : `<span>${info.emoji || '🪟'}</span>`;
+
+        card.innerHTML = `
+          ${isRunning ? `<div class="widget-app-bg-fill" style="width: ${allMuted ? 0 : avgVol}%;"></div>` : ''}
+          <div class="widget-app-top">
+            <div class="widget-app-icon-box">${svgOrEmoji}</div>
+            <span class="widget-app-status-pill">${isRunning ? (allMuted ? 'MUTED' : `${avgVol}%`) : 'Open'}</span>
+          </div>
+          <div class="widget-app-bottom">
+            <div class="widget-app-name">${info.name}</div>
+            <div class="widget-app-sub">${isRunning ? (sessions.length > 1 ? `${sessions.length} streams • Slide` : 'Live • Tap mute / Slide') : 'Tap to launch'}</div>
+          </div>
+        `;
+
+        if (isRunning && primarySession) {
+          card.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            e.stopPropagation();
+            touchRecency(info.name);
+            if (sessions.length > 1) {
+              const gKey = getAppGroupKey(primarySession);
+              startGesture({
+                type: 'app-group',
+                groupKey: gKey,
+                name: info.name,
+                isSpotify: isSpotify,
+                startVol: avgVol,
+                currentVol: avgVol,
+                muted: allMuted
+              }, e.clientX, e.clientY, e.pointerId, card, false);
+            } else {
+              startGesture({
+                type: 'app',
+                pid: primarySession.pid,
+                name: primarySession.displayName || info.name,
+                isSpotify: isSpotify,
+                startVol: primarySession.volume,
+                currentVol: primarySession.volume,
+                muted: primarySession.muted
+              }, e.clientX, e.clientY, e.pointerId, card, false);
+            }
+          });
+        } else {
+          card.addEventListener('click', (e) => {
+            e.stopPropagation();
+            launchWidgetApp(info);
+          });
+        }
+
+        wrap.appendChild(card);
+      });
+      return wrap;
+    }
+
+    function createQuickShortcutsWidgetBody(widget) {
+      const wrap = document.createElement('div');
+      wrap.className = 'widget-shortcuts-grid';
+      const ids = (Array.isArray(widget.shortcut_ids) && widget.shortcut_ids.length > 0)
+        ? widget.shortcut_ids
+        : (currentShortcuts || []).slice(0, 6).map(s => s.id);
+
+      const resolved = ids.map(resolveWidgetShortcut).filter(Boolean);
+      if (resolved.length === 0) {
+        wrap.innerHTML = `<div style="grid-column: 1 / -1; color: var(--text-muted); font-size: 0.76rem; padding: 10px; text-align: center;">No shortcuts pinned yet. Tap Customize to pick shortcuts.</div>`;
+        return wrap;
+      }
+
+      resolved.forEach(sc => {
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'widget-shortcut-tile';
+        tile.innerHTML = `
+          <div class="widget-sc-icon" style="background: ${sc.color || 'var(--accent-grad)'};">
+            ${getShortcutIconHtml(sc.icon)}
+          </div>
+          <div class="widget-sc-name">${sc.name}</div>
+        `;
+        tile.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runWidgetShortcutById(sc.id, sc.name);
+        });
+        wrap.appendChild(tile);
+      });
+      return wrap;
+    }
+
+    function createMediaControlsWidgetBody(widget) {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '10px';
+
+      const controls = document.createElement('div');
+      controls.className = 'widget-media-controls-row';
+      controls.innerHTML = `
+        <button type="button" class="widget-media-btn" data-sc="media_prev" title="Previous Track">⏮</button>
+        <button type="button" class="widget-media-btn play" data-sc="media_play_pause" title="Play / Pause">⏯ Play / Pause</button>
+        <button type="button" class="widget-media-btn" data-sc="media_next" title="Next Track">⏭</button>
+      `;
+      controls.querySelectorAll('.widget-media-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runWidgetShortcutById(btn.getAttribute('data-sc'), btn.title);
+        });
+      });
+      wrap.appendChild(controls);
+
+      const spotifyInfo = findCatalogAppInfo('spotify');
+      const spotifySessions = findSessionsForCatalogApp(spotifyInfo);
+      const targetSession = spotifySessions[0] || (localSessions && localSessions[0]) || null;
+
+      if (targetSession) {
+        const miniTile = createAppTileElement(targetSession, false);
+        miniTile.style.minHeight = '58px';
+        wrap.appendChild(miniTile);
+      } else {
+        const launchRow = document.createElement('button');
+        launchRow.type = 'button';
+        launchRow.className = 'widget-preset-btn';
+        launchRow.style.width = '100%';
+        launchRow.style.background = 'rgba(29, 185, 84, 0.16)';
+        launchRow.style.borderColor = 'rgba(29, 185, 84, 0.45)';
+        launchRow.style.color = '#86efac';
+        launchRow.textContent = '🎵 Launch Spotify Desktop';
+        launchRow.addEventListener('click', (e) => {
+          e.stopPropagation();
+          launchWidgetApp(spotifyInfo);
+        });
+        wrap.appendChild(launchRow);
+      }
+
+      return wrap;
+    }
+
+    function createVolumePresetsWidgetBody() {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '8px';
+
+      const presetsRow = document.createElement('div');
+      presetsRow.className = 'widget-presets-grid';
+      [0, 25, 50, 75, 100].forEach(val => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isNearest = !currentMasterMuted && Math.abs(currentMasterVolume - val) <= 5;
+        btn.className = `widget-preset-btn ${isNearest ? 'active' : ''}`;
+        btn.setAttribute('data-preset-val', String(val));
+        btn.textContent = `${val}%`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          haptic(30);
+          if (currentMasterMuted && val > 0) {
+            executeMuteToggle('master', 0);
+          }
+          sendLiveVolume('master', 0, val);
+          showToast(`Master Volume ${val}%`, '🔊');
+        });
+        presetsRow.appendChild(btn);
+      });
+      wrap.appendChild(presetsRow);
+
+      const quickToggleRow = document.createElement('div');
+      quickToggleRow.style.display = 'grid';
+      quickToggleRow.style.gridTemplateColumns = '1fr 1fr';
+      quickToggleRow.style.gap = '8px';
+      quickToggleRow.innerHTML = `
+        <button type="button" class="widget-preset-btn" data-widget-action="mic" style="background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.35); color: #fda4af;">🎙️ Toggle Mic</button>
+        <button type="button" class="widget-preset-btn" data-widget-action="deafen" style="background: rgba(88, 101, 242, 0.16); border-color: rgba(88, 101, 242, 0.4); color: #c7d2fe;">🎧 Deafen</button>
+      `;
+      quickToggleRow.querySelector('[data-widget-action="mic"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        runWidgetShortcutById('global_mic_mute', 'Global Mic Mute');
+      });
+      quickToggleRow.querySelector('[data-widget-action="deafen"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        islandDeafenBtn?.click();
+      });
+      wrap.appendChild(quickToggleRow);
+
+      return wrap;
+    }
+
+    function createSystemVitalsWidgetBody() {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '8px';
+
+      const cpu = latestTelemetry ? `${latestTelemetry.cpu_percent}%` : '--%';
+      const gpu = latestTelemetry && latestTelemetry.gpu ? `${latestTelemetry.gpu.utilization}%` : '--%';
+      const ram = latestTelemetry ? `${latestTelemetry.ram_percent}%` : '--%';
+      const ping = latestTelemetry && latestTelemetry.network ? `${latestTelemetry.network.ping_ms}ms` : '--ms';
+
+      const grid = document.createElement('div');
+      grid.className = 'widget-vitals-grid';
+      grid.innerHTML = `
+        <div class="widget-vital-box"><span class="widget-vital-lbl" style="color:#60a5fa;">CPU</span><span class="widget-vital-val" data-wv="cpu">${cpu}</span></div>
+        <div class="widget-vital-box"><span class="widget-vital-lbl" style="color:#34d399;">GPU</span><span class="widget-vital-val" data-wv="gpu">${gpu}</span></div>
+        <div class="widget-vital-box"><span class="widget-vital-lbl" style="color:#c084fc;">RAM</span><span class="widget-vital-val" data-wv="ram">${ram}</span></div>
+        <div class="widget-vital-box"><span class="widget-vital-lbl" style="color:#f59e0b;">PING</span><span class="widget-vital-val" data-wv="ping">${ping}</span></div>
+      `;
+      wrap.appendChild(grid);
+
+      const actionsRow = document.createElement('div');
+      actionsRow.style.display = 'grid';
+      actionsRow.style.gridTemplateColumns = '1fr 1fr';
+      actionsRow.style.gap = '8px';
+      actionsRow.innerHTML = `
+        <button type="button" class="widget-preset-btn" data-wv-trim style="background: rgba(168, 85, 247, 0.16); border-color: rgba(168, 85, 247, 0.4); color: #e9d5ff;">🧹 Trim RAM</button>
+        <button type="button" class="widget-preset-btn" data-wv-ports style="background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.35); color: #bae6fd;">🔌 Ports</button>
+      `;
+      actionsRow.querySelector('[data-wv-trim]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        cleanRamBtn?.click();
+      });
+      actionsRow.querySelector('[data-wv-ports]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPortsBtn?.click();
+      });
+      wrap.appendChild(actionsRow);
+
+      return wrap;
+    }
+
+    function createFocusPetWidgetBody() {
+      const wrap = document.createElement('div');
+      wrap.className = 'widget-focus-row';
+      const mins = Math.floor(pomoRemaining / 60);
+      const secs = pomoRemaining % 60;
+      const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+      wrap.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:2px;">
+          <span class="widget-focus-clock" data-wf-clock>${timeStr}</span>
+          <span style="font-size:0.7rem; color:#a78bfa; font-weight:700;" data-wf-byte>🐾 Byte Lv.${petData.level} • ${petData.xp}/${petData.maxXp} XP</span>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="widget-preset-btn" data-wf-toggle style="padding: 0 14px; min-width: 78px;">${isPomoRunning ? '⏸ Pause' : '▶ Start'}</button>
+          <button type="button" class="widget-preset-btn" data-wf-reset style="padding: 0 12px; background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); color: #cbd5e1;">↺</button>
+        </div>
+      `;
+      wrap.querySelector('[data-wf-toggle]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        haptic(35);
+        if (isPomoRunning) pausePomodoroTimer();
+        else startPomodoroTimer();
+        updateWidgetFocusLive();
+      });
+      wrap.querySelector('[data-wf-reset]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        haptic(25);
+        setPomodoroMode(pomoCurrentMode);
+        updateWidgetFocusLive();
+      });
+      return wrap;
+    }
+
+    function updateWidgetAppVolumeLive(pid, vol, muted) {
+      document.querySelectorAll(`.widget-app-card[data-pid="${pid}"]`).forEach(card => {
+        card.classList.toggle('is-muted', muted);
+        const bg = card.querySelector('.widget-app-bg-fill');
+        const pill = card.querySelector('.widget-app-status-pill');
+        if (bg) bg.style.width = `${muted ? 0 : vol}%`;
+        if (pill) pill.textContent = muted ? 'MUTED' : `${vol}%`;
+      });
+    }
+
+    function updateWidgetPresetsLive(vol, muted) {
+      document.querySelectorAll('[data-preset-val]').forEach(btn => {
+        const val = parseInt(btn.getAttribute('data-preset-val'), 10);
+        btn.classList.toggle('active', !muted && Math.abs(vol - val) <= 5);
+      });
+    }
+
+    function updateWidgetVitalsLive(data) {
+      if (!data) return;
+      document.querySelectorAll('[data-wv="cpu"]').forEach(el => { el.textContent = `${data.cpu_percent}%`; });
+      if (data.gpu) {
+        document.querySelectorAll('[data-wv="gpu"]').forEach(el => { el.textContent = `${data.gpu.utilization}%`; });
+      }
+      document.querySelectorAll('[data-wv="ram"]').forEach(el => { el.textContent = `${data.ram_percent}%`; });
+      if (data.network) {
+        document.querySelectorAll('[data-wv="ping"]').forEach(el => { el.textContent = `${data.network.ping_ms}ms`; });
+      }
+    }
+
+    function updateWidgetFocusLive() {
+      const mins = Math.floor(pomoRemaining / 60);
+      const secs = pomoRemaining % 60;
+      const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      document.querySelectorAll('[data-wf-clock]').forEach(el => { el.textContent = timeStr; });
+      document.querySelectorAll('[data-wf-byte]').forEach(el => {
+        el.textContent = `🐾 Byte Lv.${petData.level} • ${petData.xp}/${petData.maxXp} XP`;
+      });
+      document.querySelectorAll('[data-wf-toggle]').forEach(el => {
+        el.textContent = isPomoRunning ? '⏸ Pause' : '▶ Start';
+      });
+    }
+
+    let lastWidgetSessionSig = '';
+    function refreshCustomWidgetsSessionState() {
+      const sig = (localSessions || []).map(s => `${s.pid}:${s.muted}`).join('|');
+      if (sig !== lastWidgetSessionSig) {
+        lastWidgetSessionSig = sig;
+        renderCustomHomePanels();
+      } else {
+        (localSessions || []).forEach(s => updateWidgetAppVolumeLive(s.pid, s.volume, s.muted));
+      }
+    }
+
+    function renderCustomHomePanels() {
+      if (!dashboardViewport) return;
+      dashboardViewport.querySelectorAll('.panel-custom-home').forEach(el => el.remove());
+
+      customHomePanels.forEach((panel, pIndex) => {
+        const isEditing = editingHomePanelId === panel.id;
+        const section = document.createElement('section');
+        section.className = 'dashboard-panel panel-custom-home';
+        section.setAttribute('data-panel-id', panel.id);
+        section.id = `panel-custom-${panel.id}`;
+
+        const widgets = Array.isArray(panel.widgets) ? panel.widgets : [];
+        const header = document.createElement('div');
+        header.className = 'panel-header';
+        header.innerHTML = `
+          <div class="panel-header-left">
+            <span class="section-title">${panel.icon || '📱'} ${panel.name || 'Custom Panel'}</span>
+            <span class="section-sub">${widgets.length} Widget${widgets.length === 1 ? '' : 's'}</span>
+          </div>
+          <div class="custom-panel-actions">
+            ${isEditing ? `
+              <button type="button" class="deck-action-btn" data-panel-move="-1" title="Move Page Left" ${pIndex === 0 ? 'disabled style="opacity:0.4;"' : ''}>◀</button>
+              <button type="button" class="deck-action-btn" data-panel-move="1" title="Move Page Right" ${pIndex === customHomePanels.length - 1 ? 'disabled style="opacity:0.4;"' : ''}>▶</button>
+              <button type="button" class="deck-action-btn" data-panel-delete style="background: rgba(239,68,68,0.2); border-color: rgba(239,68,68,0.45); color: #fca5a5;">🗑️ Delete</button>
+            ` : ''}
+            <button type="button" class="deck-action-btn ${isEditing ? 'active' : ''}" data-panel-edit>${isEditing ? '✓ Done' : '✏️ Customize'}</button>
+            <button type="button" class="deck-action-btn add-shortcut-btn" data-panel-add-widget>＋ Widget</button>
+          </div>
+        `;
+
+        header.querySelector('[data-panel-edit]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          haptic(25);
+          editingHomePanelId = isEditing ? null : panel.id;
+          renderCustomHomePanels();
+        });
+        header.querySelector('[data-panel-add-widget]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          haptic(25);
+          openWidgetPickerModal(panel.id);
+        });
+        const delBtn = header.querySelector('[data-panel-delete]');
+        if (delBtn) {
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            haptic(40);
+            const updated = customHomePanels.filter(p => p.id !== panel.id);
+            editingHomePanelId = null;
+            setCustomHomePanels(updated, true);
+            showToast(`Removed "${panel.name}"`, '🗑️');
+          });
+        }
+        header.querySelectorAll('[data-panel-move]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const dir = parseInt(btn.getAttribute('data-panel-move'), 10);
+            const targetIdx = pIndex + dir;
+            if (targetIdx < 0 || targetIdx >= customHomePanels.length) return;
+            const arr = [...customHomePanels];
+            const [item] = arr.splice(pIndex, 1);
+            arr.splice(targetIdx, 0, item);
+            setCustomHomePanels(arr, true);
+            setTimeout(() => scrollToPageIndex(2 + targetIdx, true), 40);
+          });
+        });
+
+        const wrap = document.createElement('div');
+        wrap.className = 'custom-widgets-wrap';
+
+        const grid = document.createElement('div');
+        grid.className = 'custom-widgets-grid';
+
+        if (widgets.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.innerHTML = `
+            This home screen panel is empty.<br>
+            Tap <b>＋ Widget</b> above to pin Popular Apps, Quick Shortcuts, Media Controls, or PC Vitals!
+          `;
+          grid.appendChild(empty);
+        } else {
+          widgets.forEach((w, wIdx) => {
+            const card = document.createElement('div');
+            card.className = `home-widget-card ${w.span === 2 ? 'span-2' : ''} ${isEditing ? 'editing' : ''}`;
+            const wIconMap = {
+              popular_apps: '🔥',
+              quick_shortcuts: '⚡',
+              media_controls: '🎵',
+              volume_presets: '🎛️',
+              system_vitals: '📊',
+              focus_pet: '⏱️'
+            };
+
+            const cardHeader = document.createElement('div');
+            cardHeader.className = 'widget-card-header';
+            cardHeader.innerHTML = `
+              <div class="widget-card-title-wrap">
+                <span class="widget-card-icon">${wIconMap[w.type] || '🧩'}</span>
+                <span class="widget-card-title">${w.title || DEFAULT_WIDGET_TITLES[w.type] || 'Widget'}</span>
+              </div>
+              ${isEditing ? `
+                <div class="widget-card-edit-btns">
+                  <button type="button" class="widget-mini-btn" data-w-move="-1" title="Move Up/Left">◀</button>
+                  <button type="button" class="widget-mini-btn" data-w-move="1" title="Move Down/Right">▶</button>
+                  <button type="button" class="widget-mini-btn" data-w-span title="Toggle Half/Full Width">${w.span === 2 ? '1 Col' : 'Full'}</button>
+                  <button type="button" class="widget-mini-btn" data-w-edit title="Edit Widget">✏️</button>
+                  <button type="button" class="widget-mini-btn danger" data-w-del title="Remove Widget">✕</button>
+                </div>
+              ` : `<span class="widget-card-badge">${w.type === 'popular_apps' ? 'Launch & Mix' : 'Widget'}</span>`}
+            `;
+
+            if (isEditing) {
+              cardHeader.querySelectorAll('[data-w-move]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  const dir = parseInt(btn.getAttribute('data-w-move'), 10);
+                  const dest = wIdx + dir;
+                  if (dest < 0 || dest >= widgets.length) return;
+                  const [moved] = widgets.splice(wIdx, 1);
+                  widgets.splice(dest, 0, moved);
+                  setCustomHomePanels(customHomePanels, true);
+                });
+              });
+              cardHeader.querySelector('[data-w-span]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                w.span = w.span === 2 ? 1 : 2;
+                setCustomHomePanels(customHomePanels, true);
+              });
+              cardHeader.querySelector('[data-w-edit]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                openWidgetPickerModal(panel.id, w.id);
+              });
+              cardHeader.querySelector('[data-w-del]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                panel.widgets = widgets.filter(item => item.id !== w.id);
+                setCustomHomePanels(customHomePanels, true);
+                showToast('Removed widget', '🗑️');
+              });
+            }
+
+            card.appendChild(cardHeader);
+
+            let bodyEl = null;
+            if (w.type === 'popular_apps') bodyEl = createPopularAppsWidgetBody(w);
+            else if (w.type === 'quick_shortcuts') bodyEl = createQuickShortcutsWidgetBody(w);
+            else if (w.type === 'media_controls') bodyEl = createMediaControlsWidgetBody(w);
+            else if (w.type === 'volume_presets') bodyEl = createVolumePresetsWidgetBody(w);
+            else if (w.type === 'system_vitals') bodyEl = createSystemVitalsWidgetBody(w);
+            else if (w.type === 'focus_pet') bodyEl = createFocusPetWidgetBody(w);
+
+            if (bodyEl) card.appendChild(bodyEl);
+            grid.appendChild(card);
+          });
+        }
+
+        wrap.appendChild(grid);
+        section.appendChild(header);
+        section.appendChild(wrap);
+        dashboardViewport.appendChild(section);
+      });
+
+      renderPagerDots();
+    }
+
+    function getPagerPagesList() {
+      if (!dashboardViewport) return [];
+      const panels = Array.from(dashboardViewport.querySelectorAll(':scope > .dashboard-panel'));
+      return panels.map((el, idx) => {
+        if (el.id === 'panel-apps') return { id: 'apps', label: '🎵 Apps', el, idx };
+        if (el.id === 'panel-shortcuts') return { id: 'shortcuts', label: '⚡ Deck', el, idx };
+        const pid = el.getAttribute('data-panel-id');
+        const pObj = customHomePanels.find(p => p.id === pid);
+        return {
+          id: pid || `page_${idx}`,
+          label: `${(pObj && pObj.icon) || '📱'} ${(pObj && pObj.name) || `Page ${idx + 1}`}`,
+          el,
+          idx
+        };
+      });
+    }
+
+    function renderPagerDots() {
+      const container = document.getElementById('pager-dots-container');
+      if (!container) return;
+      const pages = getPagerPagesList();
+      if (activePagerIndex >= pages.length) {
+        activePagerIndex = Math.max(0, pages.length - 1);
+      }
+
+      container.innerHTML = '';
+      pages.forEach((page, idx) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `pager-dot-pill ${idx === activePagerIndex ? 'active' : ''}`;
+        pill.setAttribute('data-page-idx', String(idx));
+        pill.innerHTML = `
+          <span class="pager-dot-indicator"></span>
+          <span>${page.label}</span>
+        `;
+        pill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          haptic(20);
+          scrollToPageIndex(idx, true);
+        });
+        container.appendChild(pill);
+      });
+    }
+
+    function scrollToPageIndex(index, smooth = true) {
+      if (!dashboardViewport) return;
+      const pages = getPagerPagesList();
+      if (pages.length === 0) return;
+      const clamped = Math.max(0, Math.min(pages.length - 1, index));
+      activePagerIndex = clamped;
+      try {
+        localStorage.setItem(ACTIVE_PAGE_KEY, String(clamped));
+      } catch (e) {}
+
+      const width = dashboardViewport.clientWidth || window.innerWidth;
+      dashboardViewport.scrollTo({
+        left: clamped * width,
+        behavior: smooth ? 'smooth' : 'auto'
+      });
+      updateActivePagerDotUI();
+    }
+
+    function updateActivePagerDotUI() {
+      const container = document.getElementById('pager-dots-container');
+      if (!container) return;
+      container.querySelectorAll('.pager-dot-pill').forEach((pill, i) => {
+        pill.classList.toggle('active', i === activePagerIndex);
+        if (i === activePagerIndex && typeof pill.scrollIntoView === 'function') {
+          pill.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        }
+      });
+    }
+
+    function onPagerModeActivated() {
+      renderPagerDots();
+      requestAnimationFrame(() => {
+        scrollToPageIndex(activePagerIndex, false);
+        if (typeof refreshActiveAppsLayout === 'function') refreshActiveAppsLayout();
+      });
+    }
+
+    if (dashboardViewport) {
+      let pagerScrollRaf = null;
+      dashboardViewport.addEventListener('scroll', () => {
+        if (dashboardViewport.getAttribute('data-active-view') !== 'pager') return;
+        if (pagerScrollRaf) cancelAnimationFrame(pagerScrollRaf);
+        pagerScrollRaf = requestAnimationFrame(() => {
+          const width = dashboardViewport.clientWidth || 1;
+          const newIdx = Math.round(dashboardViewport.scrollLeft / width);
+          if (newIdx !== activePagerIndex) {
+            activePagerIndex = newIdx;
+            try {
+              localStorage.setItem(ACTIVE_PAGE_KEY, String(newIdx));
+            } catch (e) {}
+            updateActivePagerDotUI();
+            if (newIdx === 0 && typeof refreshActiveAppsLayout === 'function') {
+              refreshActiveAppsLayout();
+            }
+          }
+        });
+      }, { passive: true });
+
+      // Pointer drag swipe support for touchscreens/desktop when dragging panel backgrounds
+      let pagerSwipeActive = false;
+      let pagerSwipeStartX = 0;
+      let pagerSwipeStartScroll = 0;
+      dashboardViewport.addEventListener('pointerdown', (e) => {
+        if (dashboardViewport.getAttribute('data-active-view') !== 'pager') return;
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        if (e.target.closest('.app-tile, .widget-app-card.is-running, button, input, select')) return;
+        pagerSwipeActive = true;
+        pagerSwipeStartX = e.clientX;
+        pagerSwipeStartScroll = dashboardViewport.scrollLeft;
+        dashboardViewport.style.scrollSnapType = 'none';
+        dashboardViewport.style.scrollBehavior = 'auto';
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!pagerSwipeActive) return;
+        const dx = e.clientX - pagerSwipeStartX;
+        dashboardViewport.scrollLeft = pagerSwipeStartScroll - dx;
+      });
+
+      const endMousePagerSwipe = () => {
+        if (!pagerSwipeActive) return;
+        pagerSwipeActive = false;
+        dashboardViewport.style.scrollSnapType = '';
+        dashboardViewport.style.scrollBehavior = '';
+        const width = dashboardViewport.clientWidth || 1;
+        const targetIdx = Math.round(dashboardViewport.scrollLeft / width);
+        scrollToPageIndex(targetIdx, true);
+      };
+      window.addEventListener('pointerup', endMousePagerSwipe);
+      window.addEventListener('pointercancel', endMousePagerSwipe);
+    }
+
+    // Add New Home Panel Modal Controller
+    const addPanelModal = document.getElementById('add-panel-modal');
+    const pagerAddPanelBtn = document.getElementById('pager-add-panel-btn');
+    const addPanelCloseX = document.getElementById('add-panel-close-x');
+    const cancelAddPanelBtn = document.getElementById('cancel-add-panel-btn');
+    const confirmAddPanelBtn = document.getElementById('confirm-add-panel-btn');
+    const newPanelNameInput = document.getElementById('new-panel-name-input');
+    let selectedNewPanelIcon = '📱';
+
+    if (pagerAddPanelBtn) {
+      pagerAddPanelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        haptic(30);
+        if (newPanelNameInput) newPanelNameInput.value = '';
+        selectedNewPanelIcon = '📱';
+        addPanelModal?.classList.add('open');
+      });
+    }
+    addPanelCloseX?.addEventListener('click', () => addPanelModal?.classList.remove('open'));
+    cancelAddPanelBtn?.addEventListener('click', () => addPanelModal?.classList.remove('open'));
+    addPanelModal?.addEventListener('click', (e) => {
+      if (e.target === addPanelModal) addPanelModal.classList.remove('open');
+    });
+
+    document.querySelectorAll('.panel-preset-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        haptic(20);
+        document.querySelectorAll('.panel-preset-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        if (newPanelNameInput) newPanelNameInput.value = chip.getAttribute('data-name') || '';
+        selectedNewPanelIcon = chip.getAttribute('data-icon') || '📱';
+      });
+    });
+
+    document.querySelectorAll('.starter-widget-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        haptic(20);
+        btn.classList.toggle('active');
+      });
+    });
+
+    if (confirmAddPanelBtn) {
+      confirmAddPanelBtn.addEventListener('click', () => {
+        haptic(35);
+        const name = (newPanelNameInput?.value || '').trim() || `Page ${customHomePanels.length + 3}`;
+        const panelId = `panel_${Date.now()}`;
+        const widgets = [];
+
+        document.querySelectorAll('.starter-widget-toggle.active').forEach((btn, i) => {
+          const wType = btn.getAttribute('data-wtype');
+          const widgetObj = {
+            id: `w_${wType}_${Date.now()}_${i}`,
+            type: wType,
+            title: DEFAULT_WIDGET_TITLES[wType] || 'Widget',
+            span: 1
+          };
+          if (wType === 'popular_apps') {
+            widgetObj.apps = ['spotify', 'discord', 'chrome', 'steam', 'vscode', 'obs', 'terminal', 'explorer'];
+          } else if (wType === 'quick_shortcuts') {
+            widgetObj.shortcut_ids = (currentShortcuts || []).slice(0, 6).map(s => s.id);
+          }
+          widgets.push(widgetObj);
+        });
+
+        const updated = [
+          ...customHomePanels,
+          { id: panelId, name, icon: selectedNewPanelIcon, widgets }
+        ];
+        setCustomHomePanels(updated, true);
+        addPanelModal?.classList.remove('open');
+        showToast(`Created "${name}" page!`, '📱');
+
+        const newPageIndex = 2 + updated.length - 1;
+        setTimeout(() => scrollToPageIndex(newPageIndex, true), 60);
+      });
+    }
+
+    // Add / Edit Widget Picker Modal Controller
+    const widgetPickerModal = document.getElementById('widget-picker-modal');
+    const widgetPickerCloseX = document.getElementById('widget-picker-close-x');
+    const cancelWidgetPickerBtn = document.getElementById('cancel-widget-picker-btn');
+    const confirmSaveWidgetBtn = document.getElementById('confirm-save-widget-btn');
+    const widgetTargetPanelIdInput = document.getElementById('widget-target-panel-id');
+    const widgetEditIdInput = document.getElementById('widget-edit-id');
+    const widgetTitleInput = document.getElementById('widget-title-input');
+    const widgetSpanToggle = document.getElementById('widget-span-toggle');
+    const widgetItemsPickerSection = document.getElementById('widget-items-picker-section');
+    const widgetItemsChecklist = document.getElementById('widget-items-checklist');
+    const widgetItemsSelectedCount = document.getElementById('widget-items-selected-count');
+
+    let pickerWidgetType = 'popular_apps';
+    let pickerSelectedIds = new Set();
+
+    function renderWidgetChecklistItems() {
+      if (!widgetItemsPickerSection || !widgetItemsChecklist) return;
+      if (pickerWidgetType !== 'popular_apps' && pickerWidgetType !== 'quick_shortcuts') {
+        widgetItemsPickerSection.style.display = 'none';
+        return;
+      }
+
+      widgetItemsPickerSection.style.display = 'flex';
+      widgetItemsChecklist.innerHTML = '';
+
+      let options = [];
+      if (pickerWidgetType === 'popular_apps') {
+        const seen = new Set();
+        POPULAR_APPS_CATALOG.forEach(a => {
+          seen.add(a.id);
+          options.push({ id: a.id, label: `${a.emoji} ${a.name}` });
+        });
+        (availableApps || []).forEach(a => {
+          const lower = (a.name || '').toLowerCase();
+          if (!seen.has(a.id) && !POPULAR_APPS_CATALOG.some(p => lower.includes(p.id))) {
+            seen.add(a.id);
+            options.push({ id: a.id, label: `${a.icon || '🪟'} ${a.name}` });
+          }
+        });
+      } else {
+        const seen = new Set();
+        (currentShortcuts || []).forEach(s => {
+          seen.add(s.id);
+          options.push({ id: s.id, label: s.name });
+        });
+        (allSuggestions || []).forEach(s => {
+          if (!seen.has(s.id)) {
+            seen.add(s.id);
+            options.push({ id: s.id, label: s.name });
+          }
+        });
+      }
+
+      if (widgetItemsSelectedCount) {
+        widgetItemsSelectedCount.textContent = `${pickerSelectedIds.size} selected`;
+      }
+
+      options.slice(0, 30).forEach(opt => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        const isSel = pickerSelectedIds.has(opt.id);
+        item.className = `widget-check-item ${isSel ? 'selected' : ''}`;
+        item.innerHTML = `
+          <span class="widget-check-item-label">${opt.label}</span>
+          <span>${isSel ? '✓' : '＋'}</span>
+        `;
+        item.addEventListener('click', () => {
+          haptic(15);
+          if (pickerSelectedIds.has(opt.id)) {
+            pickerSelectedIds.delete(opt.id);
+          } else {
+            pickerSelectedIds.add(opt.id);
+          }
+          renderWidgetChecklistItems();
+        });
+        widgetItemsChecklist.appendChild(item);
+      });
+    }
+
+    function selectPickerWidgetType(type, preserveSelection = false) {
+      pickerWidgetType = type;
+      document.querySelectorAll('.widget-type-card').forEach(c => {
+        c.classList.toggle('active', c.getAttribute('data-type') === type);
+      });
+      if (widgetTitleInput && (!widgetTitleInput.value.trim() || Object.values(DEFAULT_WIDGET_TITLES).includes(widgetTitleInput.value.trim()))) {
+        widgetTitleInput.value = DEFAULT_WIDGET_TITLES[type] || 'Widget';
+      }
+      if (!preserveSelection) {
+        if (type === 'popular_apps') {
+          pickerSelectedIds = new Set(['spotify', 'discord', 'chrome', 'steam', 'vscode', 'obs']);
+        } else if (type === 'quick_shortcuts') {
+          pickerSelectedIds = new Set((currentShortcuts || []).slice(0, 6).map(s => s.id));
+        } else {
+          pickerSelectedIds = new Set();
+        }
+      }
+      renderWidgetChecklistItems();
+    }
+
+    function openWidgetPickerModal(panelId, widgetId = null) {
+      const panel = customHomePanels.find(p => p.id === panelId);
+      if (!panel) return;
+      if (widgetTargetPanelIdInput) widgetTargetPanelIdInput.value = panelId;
+      if (widgetEditIdInput) widgetEditIdInput.value = widgetId || '';
+
+      const existing = widgetId && Array.isArray(panel.widgets)
+        ? panel.widgets.find(w => w.id === widgetId)
+        : null;
+
+      const heading = document.getElementById('widget-modal-heading');
+      if (heading) heading.textContent = existing ? '✏️ Edit Home Widget' : '🧩 Add Widget to Panel';
+
+      if (existing) {
+        if (widgetTitleInput) widgetTitleInput.value = existing.title || '';
+        const span = existing.span === 2 ? 2 : 1;
+        if (widgetSpanToggle) {
+          widgetSpanToggle.setAttribute('data-span', String(span));
+          widgetSpanToggle.textContent = span === 2 ? 'Full' : '1 Col';
+          widgetSpanToggle.classList.toggle('active', span === 2);
+        }
+        const items = existing.type === 'popular_apps' ? (existing.apps || []) : (existing.shortcut_ids || []);
+        pickerSelectedIds = new Set(items);
+        selectPickerWidgetType(existing.type, true);
+      } else {
+        if (widgetTitleInput) widgetTitleInput.value = '';
+        if (widgetSpanToggle) {
+          widgetSpanToggle.setAttribute('data-span', '1');
+          widgetSpanToggle.textContent = '1 Col';
+          widgetSpanToggle.classList.remove('active');
+        }
+        selectPickerWidgetType('popular_apps', false);
+      }
+
+      if (!availableApps || availableApps.length === 0) loadAvailableApps();
+      if (!allSuggestions || allSuggestions.length === 0) loadSuggestions();
+      widgetPickerModal?.classList.add('open');
+    }
+
+    document.querySelectorAll('.widget-type-card').forEach(card => {
+      card.addEventListener('click', () => {
+        haptic(20);
+        selectPickerWidgetType(card.getAttribute('data-type'), false);
+      });
+    });
+
+    if (widgetSpanToggle) {
+      widgetSpanToggle.addEventListener('click', () => {
+        haptic(20);
+        const cur = widgetSpanToggle.getAttribute('data-span') === '2' ? 2 : 1;
+        const next = cur === 2 ? 1 : 2;
+        widgetSpanToggle.setAttribute('data-span', String(next));
+        widgetSpanToggle.textContent = next === 2 ? 'Full' : '1 Col';
+        widgetSpanToggle.classList.toggle('active', next === 2);
+      });
+    }
+
+    widgetPickerCloseX?.addEventListener('click', () => widgetPickerModal?.classList.remove('open'));
+    cancelWidgetPickerBtn?.addEventListener('click', () => widgetPickerModal?.classList.remove('open'));
+    widgetPickerModal?.addEventListener('click', (e) => {
+      if (e.target === widgetPickerModal) widgetPickerModal.classList.remove('open');
+    });
+
+    if (confirmSaveWidgetBtn) {
+      confirmSaveWidgetBtn.addEventListener('click', () => {
+        haptic(35);
+        const panelId = widgetTargetPanelIdInput?.value;
+        const editId = widgetEditIdInput?.value;
+        const panel = customHomePanels.find(p => p.id === panelId);
+        if (!panel) return;
+        panel.widgets = panel.widgets || [];
+
+        const title = (widgetTitleInput?.value || '').trim() || DEFAULT_WIDGET_TITLES[pickerWidgetType] || 'Widget';
+        const span = widgetSpanToggle?.getAttribute('data-span') === '2' ? 2 : 1;
+        const newWidget = {
+          id: editId || `w_${pickerWidgetType}_${Date.now()}`,
+          type: pickerWidgetType,
+          title: title,
+          span: span
+        };
+
+        if (pickerWidgetType === 'popular_apps') {
+          newWidget.apps = Array.from(pickerSelectedIds);
+        } else if (pickerWidgetType === 'quick_shortcuts') {
+          newWidget.shortcut_ids = Array.from(pickerSelectedIds);
+        }
+
+        const idx = editId ? panel.widgets.findIndex(w => w.id === editId) : -1;
+        if (idx >= 0) {
+          panel.widgets[idx] = newWidget;
+        } else {
+          panel.widgets.push(newWidget);
+        }
+
+        setCustomHomePanels(customHomePanels, true);
+        widgetPickerModal?.classList.remove('open');
+        showToast(`${idx >= 0 ? 'Updated' : 'Added'} "${title}" widget!`, '🧩');
+      });
+    }
+
     // Startup Initialization
     restoreCachedState();
+    loadCustomPanels();
+    loadAvailableApps();
+    loadSuggestions();
     loadPetData();
     initRoamingPet();
     pollTelemetry();

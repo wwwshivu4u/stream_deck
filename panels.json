@@ -1,0 +1,62 @@
+[
+  {
+    "id": "home_widgets_1",
+    "name": "Home Hub",
+    "icon": "\ud83d\udcf1",
+    "widgets": [
+      {
+        "id": "w_popular_apps_1",
+        "type": "popular_apps",
+        "title": "Popular Apps",
+        "apps": [
+          "spotify",
+          "discord",
+          "chrome",
+          "steam",
+          "vscode",
+          "obs",
+          "terminal",
+          "explorer"
+        ]
+      },
+      {
+        "id": "w_quick_shortcuts_1",
+        "type": "quick_shortcuts",
+        "title": "Quick Shortcuts",
+        "shortcut_ids": [
+          "media_play_pause",
+          "media_next",
+          "discord_deafen",
+          "take_screenshot",
+          "show_desktop",
+          "global_mic_mute"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "panel_1797511727386",
+    "name": "Gaming Deck",
+    "icon": "\ud83c\udfae",
+    "widgets": [
+      {
+        "id": "w_media_controls_1797511727386_1",
+        "type": "media_controls",
+        "title": "Media & Spotify",
+        "span": 1
+      },
+      {
+        "id": "w_volume_presets_1797511727386_2",
+        "type": "volume_presets",
+        "title": "Volume Presets",
+        "span": 1
+      },
+      {
+        "id": "w_system_vitals_1797511727386_3",
+        "type": "system_vitals",
+        "title": "System Vitals",
+        "span": 1
+      }
+    ]
+  }
+]

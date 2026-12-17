@@ -16,6 +16,7 @@ import app_launcher
 import audio_manager
 import nlp_agent
 import notes_manager
+import panels_manager
 import shortcuts_manager
 import system_controller
 
@@ -282,6 +283,25 @@ async def save_shortcut_endpoint(request: Request):
 def delete_shortcut_endpoint(shortcut_id: str):
     success = shortcuts_manager.delete_shortcut(shortcut_id)
     return {"success": success}
+
+
+# Custom Android Home Screen Panels & Widgets Endpoints
+@app.get("/api/panels")
+def list_panels_endpoint():
+    return panels_manager.load_panels()
+
+
+@app.post("/api/panels")
+async def save_panels_endpoint(request: Request):
+    try:
+        data = await request.json()
+        panels = data.get("panels") if isinstance(data, dict) else data
+        if isinstance(panels, list):
+            panels_manager.save_panels(panels)
+            return {"success": True, "panels": panels}
+        return {"success": False, "error": "Panels must be an array"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 
 # Windows & Monitors Endpoints

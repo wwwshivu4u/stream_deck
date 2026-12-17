@@ -57,11 +57,12 @@
       </div>
     </header>
 
-    <!-- Mobile Segmented View Switcher (Visible on mobile screens < 768px) -->
-    <div class="mobile-view-tabs" id="mobile-view-tabs">
-      <button class="view-tab-btn active" data-view="apps" id="view-apps-btn">🎵 Apps</button>
-      <button class="view-tab-btn" data-view="shortcuts" id="view-shortcuts-btn">⚡ Deck</button>
-      <button class="view-tab-btn" data-view="split" id="view-split-btn">Split</button>
+    <!-- Touch Layout Switcher (Always visible across phones, tablets & touchscreens) -->
+    <div class="mobile-view-tabs" id="mobile-view-tabs" role="tablist" aria-label="Layout Mode">
+      <button class="view-tab-btn" data-view="pager" id="view-pager-btn" title="Android Home Screen: Slidable full-width panels & widgets">📱 Pages</button>
+      <button class="view-tab-btn active" data-view="apps" id="view-apps-btn" title="Full-width Applications Mixer">🎵 Apps</button>
+      <button class="view-tab-btn" data-view="shortcuts" id="view-shortcuts-btn" title="Full-width Quick Actions Deck">⚡ Deck</button>
+      <button class="view-tab-btn" data-view="split" id="view-split-btn" title="Side-by-side Split View">⊞ Split</button>
     </div>
 
     <!-- Master Volume Bar: Full Width & Compact -->
@@ -99,6 +100,11 @@
             <span class="section-sub" id="app-counter">0 Active</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
+            <button class="app-step-btn" id="app-step-btn" title="Stepped Volume: Off (Linear). Click to cycle (Off ➔ 5% ➔ 20% ➔ 40%)">
+              <span class="step-icon" id="app-step-icon">〰️</span>
+              <span class="step-prefix">Step:</span>
+              <span class="step-label" id="app-step-label">Off</span>
+            </button>
             <button class="app-sort-btn" id="app-sort-btn" title="Sort by Name (A-Z), PID, or Most Used Apps">
               <span class="sort-icon" id="app-sort-icon">🔤</span>
               <span class="sort-prefix">Sort:</span>
@@ -162,6 +168,16 @@
       </section>
 
     </main>
+
+    <!-- Android Home Screen Pager Indicator & Add Panel Dock (Visible in Pages layout) -->
+    <div class="pager-dock-bar" id="pager-dock-bar" style="display: none;">
+      <div class="pager-dots-scroll" id="pager-dots-container">
+        <!-- Dynamic page indicator pills/dots -->
+      </div>
+      <button class="pager-add-panel-btn" id="pager-add-panel-btn" title="Add New Android-style Home Panel with Widgets">
+        <span>＋</span> <span>Add Panel</span>
+      </button>
+    </div>
   </div>
 
   <!-- Floating Horizontal Slider HUD Pill -->
@@ -390,6 +406,118 @@
       </div>
 
       <button class="close-btn" id="install-close-btn" style="margin-top: 4px;">Got It</button>
+    </div>
+  </div>
+
+  <!-- Add New Home Panel Modal (Android Home Screen Page Creator) -->
+  <div class="modal-overlay" id="add-panel-modal">
+    <div class="modal-box" style="max-width: 440px; width: 95vw; text-align: left; padding: 18px; gap: 12px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+        <h2 style="font-size: 1.12rem; margin: 0;">📱 New Home Screen Panel</h2>
+        <button class="icon-btn" id="add-panel-close-x" style="width: 36px; height: 36px; font-size: 0.9rem;">✕</button>
+      </div>
+
+      <div style="width: 100%;">
+        <label style="font-size: 0.74rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Panel Name</label>
+        <input type="text" id="new-panel-name-input" placeholder="e.g. Media Hub, Gaming Deck, Work..." style="width: 100%; background: rgba(255,255,255,0.06); border: 1px solid var(--card-border); color: white; padding: 10px 12px; border-radius: 10px; font-size: 0.9rem; outline: none;">
+      </div>
+
+      <div style="width: 100%;">
+        <label style="font-size: 0.74rem; color: var(--text-muted); display: block; margin-bottom: 6px;">Quick Templates</label>
+        <div class="panel-preset-chips" id="panel-preset-chips">
+          <button type="button" class="panel-preset-chip" data-name="Home Hub" data-icon="📱">📱 Home Hub</button>
+          <button type="button" class="panel-preset-chip" data-name="Gaming Deck" data-icon="🎮">🎮 Gaming</button>
+          <button type="button" class="panel-preset-chip" data-name="Media Station" data-icon="🎵">🎵 Media</button>
+          <button type="button" class="panel-preset-chip" data-name="Work Cockpit" data-icon="💼">💼 Work</button>
+        </div>
+      </div>
+
+      <div style="width: 100%;">
+        <label style="font-size: 0.74rem; color: var(--text-muted); display: block; margin-bottom: 6px;">Include Starter Widgets</label>
+        <div class="starter-widgets-grid" id="starter-widgets-grid">
+          <button type="button" class="starter-widget-toggle active" data-wtype="popular_apps">🔥 Popular Apps</button>
+          <button type="button" class="starter-widget-toggle active" data-wtype="quick_shortcuts">⚡ Quick Shortcuts</button>
+          <button type="button" class="starter-widget-toggle" data-wtype="media_controls">🎵 Spotify & Media</button>
+          <button type="button" class="starter-widget-toggle" data-wtype="volume_presets">🎛️ Volume Presets</button>
+          <button type="button" class="starter-widget-toggle" data-wtype="system_vitals">📊 PC Vitals</button>
+          <button type="button" class="starter-widget-toggle" data-wtype="focus_pet">⏱️ Focus & Byte</button>
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; width: 100%; margin-top: 4px;">
+        <button class="close-btn" id="confirm-add-panel-btn" style="flex: 1; height: 44px;">＋ Create Panel</button>
+        <button class="close-btn" id="cancel-add-panel-btn" style="width: 96px; height: 44px; background: rgba(255,255,255,0.08); color: var(--text-muted);">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Android Home Screen Widget Picker & Customizer Modal -->
+  <div class="modal-overlay" id="widget-picker-modal">
+    <div class="modal-box" style="max-width: 480px; width: 95vw; text-align: left; padding: 18px; gap: 10px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+        <h2 id="widget-modal-heading" style="font-size: 1.12rem; margin: 0;">🧩 Add Widget to Panel</h2>
+        <button class="icon-btn" id="widget-picker-close-x" style="width: 36px; height: 36px; font-size: 0.9rem;">✕</button>
+      </div>
+
+      <input type="hidden" id="widget-target-panel-id" value="">
+      <input type="hidden" id="widget-edit-id" value="">
+
+      <div style="width: 100%;">
+        <label style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Choose Widget Type</label>
+        <div class="widget-type-cards" id="widget-type-cards">
+          <button type="button" class="widget-type-card active" data-type="popular_apps">
+            <span class="wt-icon">🔥</span>
+            <span class="wt-name">Popular Apps</span>
+          </button>
+          <button type="button" class="widget-type-card" data-type="quick_shortcuts">
+            <span class="wt-icon">⚡</span>
+            <span class="wt-name">Quick Shortcuts</span>
+          </button>
+          <button type="button" class="widget-type-card" data-type="media_controls">
+            <span class="wt-icon">🎵</span>
+            <span class="wt-name">Media Player</span>
+          </button>
+          <button type="button" class="widget-type-card" data-type="volume_presets">
+            <span class="wt-icon">🎛️</span>
+            <span class="wt-name">Vol Presets</span>
+          </button>
+          <button type="button" class="widget-type-card" data-type="system_vitals">
+            <span class="wt-icon">📊</span>
+            <span class="wt-name">PC Vitals</span>
+          </button>
+          <button type="button" class="widget-type-card" data-type="focus_pet">
+            <span class="wt-icon">⏱️</span>
+            <span class="wt-name">Focus & Byte</span>
+          </button>
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; width: 100%; align-items: flex-end;">
+        <div style="flex: 1;">
+          <label style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-bottom: 3px;">Widget Title</label>
+          <input type="text" id="widget-title-input" placeholder="Popular Apps" style="width: 100%; background: rgba(255,255,255,0.06); border: 1px solid var(--card-border); color: white; padding: 9px 11px; border-radius: 10px; font-size: 0.86rem; outline: none;">
+        </div>
+        <div>
+          <label style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-bottom: 3px;">Width</label>
+          <button type="button" class="widget-span-toggle" id="widget-span-toggle" data-span="1">1 Col</button>
+        </div>
+      </div>
+
+      <!-- Widget Item Picker (for Popular Apps or Quick Shortcuts) -->
+      <div id="widget-items-picker-section" style="width: 100%; display: flex; flex-direction: column; gap: 6px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <label id="widget-items-picker-label" style="font-size: 0.72rem; color: var(--text-muted);">Tap items to include inside widget</label>
+          <span id="widget-items-selected-count" style="font-size: 0.7rem; color: #38bdf8; font-weight: 700;">0 selected</span>
+        </div>
+        <div class="widget-items-checklist suggestions-scroll" id="widget-items-checklist" style="max-height: 190px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding-right: 2px;">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; width: 100%; margin-top: 4px;">
+        <button class="close-btn" id="confirm-save-widget-btn" style="flex: 1; height: 44px;">✓ Save Widget</button>
+        <button class="close-btn" id="cancel-widget-picker-btn" style="width: 96px; height: 44px; background: rgba(255,255,255,0.08); color: var(--text-muted);">Cancel</button>
+      </div>
     </div>
   </div>
 

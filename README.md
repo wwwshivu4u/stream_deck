@@ -10,10 +10,14 @@ A self-hosted, touch-optimized web application to control Windows master audio, 
   - Install to your phone's Home Screen or PC desktop for a standalone, full-screen app experience without browser navigation bars.
   - Offline-first shell caching powered by a dedicated Service Worker (`sw.js`) and Web App Manifest (`manifest.json`).
   - High-resolution adaptive icons (192x192, 512x512, and SVG).
-- **👆 Tap to Mute, Tactile Gestures & Spotify Perceptual Volume:**
-  - Big, satisfying tactile tiles for Master Volume and each running app. Tapping or clicking any tile instantly toggles Mute / Unmute.
-  - Press and hold any tile (or slide horizontally) — the tile smoothly grows into an active slider with a glowing track. Slide **LEFT** to decrease and **RIGHT** to increase!
-  - **Spotify Perceptual Cubic Slider:** Automatically detects Spotify and uses Spotify's native cubic curve $(\text{amplitude} = (\text{slider}/100)^3)$ so that 50% on your phone matches 50% in Spotify.
+- **👆 Touch-First Audio Mixer & Default Perceptual Cubic Curve:**
+  - Engineered specifically for **touch-only screens** (phones, tablets, portrait touch monitors): 40–44px tactile hit targets, large mute buttons, thick 6px slider tracks with 16px thumbs, instant press feedback, `touch-action: none` horizontal drag locking, and zero sticky hover states.
+  - Tap or click any tile to instantly toggle Mute / Unmute, or slide **LEFT** / **RIGHT** to adjust volume.
+  - **Default Perceptual Cubic Volume Curve:** Every Windows application uses the smooth Spotify-style cubic audio taper $(\text{amplitude} = (\text{slider}/100)^3)$ by default so slider movement feels uniform and natural to human hearing across the full 0–100% range.
+- **📱 Android Home Screen Slidable Panels & Custom Widgets (`Pages` Layout):**
+  - Switch layouts anytime across all screen sizes between **📱 Pages** (slidable full-width Android home screen), **🎵 Apps**, **⚡ Deck**, and **⊞ Split**.
+  - Swipe horizontally between full-width **Applications**, **Quick Actions**, and **Custom Home Widget Panels** (`＋ Add Panel` dock button with page indicator dots).
+  - Add & customize **Android-style Widgets** inside any custom panel: **🔥 Popular Apps** (1-tap launch or live audio mix + mute), **⚡ Quick Shortcuts**, **🎵 Media & Spotify Player**, **🎛️ Volume Presets** (`0%`–`100%` + Mic/Deafen), **📊 PC Vitals**, and **⏱️ Focus & Byte** (`panels.json` + `localStorage` persistence).
 - **📁 Application Grouping & Submenu View:**
   - Automatically bundles multi-stream apps (such as multiple browser audio tabs or Discord streams) into interactive Folder cards.
   - Tapping a folder card opens a dedicated Submenu View displaying a Group Master Volume slider and individual sub-streams, eliminating clutter and vertical scrolling.
@@ -27,6 +31,15 @@ A self-hosted, touch-optimized web application to control Windows master audio, 
     - **Name:** Alphabetical order.
     - **PID:** Process identifier.
     - **🔥 Most Used:** Frequency-based usage ranking with automated weekly reset to keep your active favorites prioritized.
+- **🪜 Stepped Volume Control (Off, 5%, 20%, 40%):**
+  - Toggle between smooth linear dragging and quantized stepping rates directly in the Applications header:
+    - **Off:** Smooth continuous linear dragging (0-100%).
+    - **5%:** Precise 5% volume increments.
+    - **20%:** Fast 20% steps (`0%`, `20%`, `40%`, `60%`, `80%`, `100%`).
+    - **40%:** Broad 40% leaps (`0%`, `40%`, `80%`, `100%`).
+  - Tactile haptic tick feedback whenever a step notch is crossed.
+  - HUD overlay dynamically displays the active stepping rate (e.g., `• 20% Step`).
+  - Persistent preference saved in `localStorage`.
 - **⚡ 4:3 Tactile Quick Actions Deck:**
   - Enlarged 4:3 aspect ratio touch pads for instant media controls, PC power actions, and window layouts.
 - **🏝️ Dynamic Island with Interactive Standby & Start Menu:**
